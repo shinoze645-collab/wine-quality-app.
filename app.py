@@ -808,16 +808,48 @@ HALAMAN = {
 }
 
 
+PENYUSUN = [
+    ("Wisda Indah Sapira", "241011403294"),
+    ("Pracoyo Tri Setiyo", "24101402152"),
+]
+
+
+def banner():
+    """Banner gradien di bagian atas + keterangan penyusun."""
+    st.markdown(
+        """
+        <div style="background:linear-gradient(90deg,#8B1E3F 0%,#6a2c91 100%);
+                    padding:18px 24px;border-radius:16px;color:white;
+                    font-size:1.1rem;font-weight:600;line-height:1.5;">
+            Klasifikasi Kualitas Wine: EDA, Preprocessing, dan Modelling
+            (Logistic Regression, K-NN, Decision Tree) pada dataset Wine Quality
+            merah &amp; putih
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    daftar = " dan ".join(f"**{n}** ({nim})" for n, nim in PENYUSUN)
+    st.caption(f"Disusun oleh: {daftar}")
+
+
 def main():
     with st.sidebar:
         st.title("🍷 Wine Quality")
-        st.caption("UAS Machine Learning — Klasifikasi Kualitas Wine")
         pilihan = st.radio("Navigasi", list(HALAMAN.keys()), label_visibility="collapsed")
+        st.divider()
+        st.caption(
+            "Tugas UAS Machine Learning\n\n"
+            "Klasifikasi Kualitas Wine - Dataset Wine Quality"
+        )
+        st.markdown("**Disusun oleh**")
+        for nama, nim in PENYUSUN:
+            st.markdown(f"{nama}  \n({nim})")
         st.divider()
         st.caption(
             "Target: `is_good` = 1 jika quality ≥ 7.\n\n"
             "Model: Logistic Regression, K-NN (K=5), Decision Tree (depth=5)."
         )
+    banner()
     HALAMAN[pilihan]()
 
 
