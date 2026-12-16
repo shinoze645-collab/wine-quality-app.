@@ -4,13 +4,19 @@ Aplikasi web Machine Learning berbasis **Streamlit** untuk tugas UAS Machine Lea
 Memprediksi apakah sebuah wine berkualitas **bagus** (`quality >= 7`) berdasarkan sifat fisikokimianya,
 memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 
-## Fitur aplikasi
-| Halaman | Isi |
-|---|---|
-| 📊 Ringkasan & EDA | Ukuran data, duplikat, distribusi target, statistik, histogram/boxplot per fitur, korelasi |
-| ⚙️ Preprocessing & Eksperimen Model | Split stratified, `ColumnTransformer`, uji pengaruh skala, eksperimen `max_depth` Decision Tree dan `K` pada K-NN |
-| 📈 Evaluasi & Interpretasi | Accuracy/Precision/Recall/F1/ROC-AUC, baseline, confusion matrix, kurva ROC, validasi silang 5-fold, bobot Logistic Regression, feature importance, aturan pohon depth 3 |
-| 🔮 Prediksi Interaktif | Atur nilai kimia wine, pilih jenis (`red`/`white`) dan model, lihat probabilitas `is_good = 1` |
+## Halaman aplikasi
+| Grup | Halaman | Isi |
+|---|---|---|
+| Pengantar | Beranda | Ringkasan proyek, KPI, masalah utama, alur website |
+| | Tentang Dataset | Latar belakang, struktur fitur, data mentah, distribusi kualitas |
+| | Eksplorasi Data (EDA) | Kualitas data, outlier, skewness, korelasi, VIF, red vs white |
+| Pengolahan & Model | Preprocessing | Cleaning, sebelum vs sesudah scaling, split stratified, pipeline |
+| | Reduksi Dimensi (PCA) | Scree plot, proyeksi 2D, loadings, perbandingan model dengan/tanpa PCA |
+| | Teknik Optimasi | SelectKBest + Grid Search 5-fold untuk 3 model |
+| | Modelling & Evaluasi | Metrik, CV, confusion matrix, ROC, eksperimen, interpretasi |
+| Penerapan | Prediksi Satu Wine | Slider 11 fitur kimia, pilih jenis, model, dan ambang probabilitas |
+| | Prediksi Massal (CSV) | Unggah CSV, prediksi semua baris, unduh hasil |
+| | Kesimpulan & Saran | Kesimpulan yang dihitung otomatis dari hasil model |
 
 ## Alur eksperimen
 1. Gabungkan `winequality-red.csv` + `winequality-white.csv` (delimiter `;`), tambah kolom `jenis`, hapus duplikat.
@@ -18,6 +24,7 @@ memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 3. `train_test_split` stratified di awal (`test_size=0.2`, `random_state=42`) → tanpa data leakage.
 4. Preprocessing: `RobustScaler` (6 fitur), `StandardScaler` (5 fitur), `OneHotEncoder` (`jenis`), imputasi median/modus.
 5. Model: Logistic Regression, K-NN (K=5), Decision Tree (depth=5).
+6. Tambahan: PCA, SelectKBest + GridSearchCV, prediksi massal.
 
 ## Struktur proyek
 ```
@@ -29,6 +36,9 @@ memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 ├── README.md
 └── .streamlit/config.toml   (opsional: tema)
 ```
+
+## Penyusun
+Wisda Indah Sapira (241011403294) dan Pracoyo Tri Setiyo (24101402152)
 
 ## Menjalankan secara lokal
 ```bash
