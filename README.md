@@ -5,18 +5,11 @@ Memprediksi apakah sebuah wine berkualitas **bagus** (`quality >= 7`) berdasarka
 memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 
 ## Halaman aplikasi
-| Grup | Halaman | Isi |
-|---|---|---|
-| Pengantar | Beranda | Ringkasan proyek, KPI, masalah utama, alur website |
-| | Tentang Dataset | Latar belakang, struktur fitur, data mentah, distribusi kualitas |
-| | Eksplorasi Data (EDA) | 10 masalah kritis EDA: struktur, missing, duplikat, outlier, skewness, korelasi/VIF, kelas, skala, validitas, hubungan target |
-| Pengolahan & Model | Preprocessing | Cleaning, sebelum vs sesudah scaling, split stratified, pipeline |
-| | Reduksi Dimensi (PCA) | Scree plot, loadings, proyeksi 2D, pipeline PCA + HistGradientBoosting dengan tuning, pembanding tanpa PCA, uji assertion |
-| | Teknik Optimasi | SelectKBest + Grid Search 5-fold untuk 3 model |
-| | Modelling & Evaluasi | Metrik, CV, confusion matrix, ROC, eksperimen, interpretasi |
-| Penerapan | Prediksi Satu Wine | Slider 11 fitur kimia, pilih jenis, model, dan ambang probabilitas |
-| | Prediksi Massal (CSV) | Unggah CSV, prediksi semua baris, unduh hasil |
-| | Kesimpulan & Saran | Kesimpulan yang dihitung otomatis dari hasil model |
+| Grup | Halaman |
+|---|---|
+| Kebun Anggur | Pintu Cellar, Asal-usul Anggur (Dataset), Membedah Panen (EDA) |
+| Ruang Fermentasi | Penyaringan, Sari Perasan (PCA), Racikan Terbaik (Optimasi), Uji Cicip Model |
+| Meja Cicip | Cicip Satu Botol, Cicip Satu Rak (CSV), Catatan Penutup |
 
 ## Alur eksperimen
 1. Gabungkan `winequality-red.csv` + `winequality-white.csv` (delimiter `;`), tambah kolom `jenis`, hapus duplikat.
@@ -34,7 +27,7 @@ memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 ├── winequality-red.csv
 ├── winequality-white.csv
 ├── README.md
-└── .streamlit/config.toml   (opsional: tema)
+└── .streamlit/config.toml   (tema warna)
 ```
 
 ## Penyusun

@@ -50,37 +50,33 @@ plt.ioff()
 # ----------------------------------------------------------------------------
 # Konfigurasi halaman, gaya, dan konstanta
 # ----------------------------------------------------------------------------
-st.set_page_config(page_title="Klasifikasi Kualitas Wine", page_icon="🍷", layout="wide")
+st.set_page_config(page_title="Catatan Cellar | Kualitas Wine", page_icon="🍷", layout="wide")
 
-AKSEN = "#8B1E3F"
-ABU = "#9aa5b1"
+AKSEN = "#6E1F4A"
+ABU = "#B7B58A"
 
 st.markdown(
     f"""
     <style>
     [data-testid="stMetric"] {{
-        background: rgba(128,128,128,.08);
-        border-left: 4px solid {AKSEN};
-        border-radius: 10px;
-        padding: 14px 18px;
+        border-top: 3px double {AKSEN};
+        border-bottom: 1px solid {AKSEN};
+        padding: 12px 4px;
     }}
     .kartu {{
-        background: rgba(128,128,128,.08);
-        border-left: 4px solid {AKSEN};
-        border-radius: 10px;
-        padding: 14px 18px;
-        height: 100%;
-        line-height: 1.55;
+        background: #ECE7EF; color: #261822;
+        border-radius: 48px 48px 6px 6px;
+        padding: 22px 18px 16px; height: 100%; line-height: 1.55; text-align: center;
     }}
-    .kartu .tag {{
-        font-size: .72rem; letter-spacing: .08em; font-weight: 700;
-        text-transform: uppercase; opacity: .7; margin-bottom: 4px;
+    .kartu .tag {{ font-family: Georgia, serif; font-size: 1.1rem; color: {AKSEN}; margin-bottom: 6px; }}
+    .etiket {{
+        background: {AKSEN}; color: #F8F7FA; text-align: center;
+        border: 2px solid #D9C56C; outline: 6px solid {AKSEN};
+        border-radius: 160px 160px 10px 10px;
+        padding: 44px 24px 28px; margin: 8px auto 20px; max-width: 640px;
     }}
-    .banner {{
-        background: linear-gradient(90deg, {AKSEN} 0%, #6a2c91 100%);
-        padding: 20px 26px; border-radius: 16px; color: white;
-        font-size: 1.15rem; font-weight: 600; line-height: 1.5;
-    }}
+    .etiket .nama {{ font-family: Georgia, serif; font-size: 2.6rem; line-height: 1.2; }}
+    .etiket p {{ margin: 10px 0 0; }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -620,7 +616,7 @@ def fig_confusion(cm_dict):
     fig, ax = plt.subplots(1, 3, figsize=(13, 3.8))
     for a, (nama, cm) in zip(ax, cm_dict.items()):
         ConfusionMatrixDisplay(cm, display_labels=LABEL_KELAS).plot(
-            ax=a, colorbar=False, cmap="Blues")
+            ax=a, colorbar=False, cmap="RdPu")
         a.set_title(nama, fontsize=10)
     fig.tight_layout()
     return fig
@@ -640,7 +636,7 @@ def fig_roc(roc_dict, y_test):
 def fig_batang_horizontal(seri, judul, signed=False):
     seri = seri.iloc[::-1]
     fig, ax = plt.subplots(figsize=(6, 0.38 * len(seri) + 1.2))
-    warna = ([AKSEN if v > 0 else "#4a6fa5" for v in seri.values] if signed else AKSEN)
+    warna = ([AKSEN if v > 0 else "#4F7A5B" for v in seri.values] if signed else AKSEN)
     ax.barh(seri.index, seri.values, color=warna)
     ax.set_title(judul)
     ax.axvline(0, color="black", lw=0.6)
@@ -717,56 +713,43 @@ def fig_proyeksi(pca_res):
 def halaman_beranda():
     a = audit_data()
     st.markdown(
-        '<div class="banner">Klasifikasi Kualitas Wine: EDA, PCA, Optimasi, dan Modelling '
-        'pada dataset Wine Quality (Vinho Verde): wine bagus (quality ≥ 7) vs tidak bagus</div>',
+        '<div class="etiket"><div class="nama">Catatan Cellar</div>'
+        '<p>Menilai mutu wine merah dan putih Vinho Verde dari 11 ukuran kimianya.</p>'
+        '<p>Sebuah wine disebut istimewa bila skor quality-nya 7 atau lebih.</p></div>',
         unsafe_allow_html=True)
     daftar = " dan ".join(f"**{n}** ({nim})" for n, nim in PENYUSUN)
     st.caption(f"Disusun oleh: {daftar}")
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Sampel wine", fmt(a["n_bersih"]))
-    c2.metric("Fitur numerik", f"{len(KOLOM_NUMERIK)}")
-    c3.metric("Missing value", fmt(a["missing"]))
-    c4.metric("Rasio tidak bagus : bagus", f"{fmt(a['rasio'], 2)} : 1")
+    c1.metric("Wine di cellar", fmt(a["n_bersih"]))
+    c2.metric("Ukuran kimia", f"{len(KOLOM_NUMERIK)}")
+    c3.metric("Data kosong", fmt(a["missing"]))
+    c4.metric("Biasa : istimewa", f"{fmt(a['rasio'], 2)} : 1")
 
-    st.header("Tentang proyek")
+    st.header("Mengapa wine istimewa sulit ditebak")
     st.markdown(
-        "Website ini merangkum seluruh pengerjaan Machine Learning pada dataset Wine Quality: "
-        "pengenalan data, pembersihan data, EDA, reduksi dimensi dengan PCA, teknik optimasi "
-        "(seleksi fitur dan Grid Search), perbandingan tiga algoritma (Logistic Regression, "
-        "K-NN, Decision Tree), hingga evaluasi dengan metrik yang sesuai. "
-        "Semua angka pada halaman dihitung langsung dari `winequality-red.csv` dan "
-        "`winequality-white.csv`, bukan sekadar disalin.")
-    kartu("Masalah utama",
-          f"Hanya <b>{a['n_bagus'] / a['n_bersih'] * 100:.1f}%</b> wine yang tergolong bagus, "
-          f"sehingga menebak \"tidak bagus\" untuk semua wine saja sudah akurat "
-          f"<b>{(1 - a['n_bagus'] / a['n_bersih']) * 100:.1f}%</b>. Karena itu "
-          "<b>recall, F1, dan ROC-AUC kelas bagus</b> menjadi metrik utama, bukan accuracy saja.")
+        f"Hanya **{a['n_bagus'] / a['n_bersih'] * 100:.1f}%** botol yang istimewa. Menebak semua wine "
+        f"sebagai biasa saja sudah akurat **{(1 - a['n_bagus'] / a['n_bersih']) * 100:.1f}%**, "
+        "jadi model kami nilai terutama lewat **recall, F1, dan ROC-AUC kelas bagus**.")
 
-    st.header("Alur website")
+    st.header("Perjalanan dari anggur ke gelas")
     alur = [
-        ("1. Dataset", "Latar belakang, struktur fitur, dan distribusi skor kualitas."),
-        ("2. EDA", "Kualitas data, distribusi fitur, outlier, korelasi, dan VIF."),
-        ("3. Preprocessing", "Cleaning, scaling, split stratified, dan pipeline."),
-        ("4. PCA", "Reduksi dimensi dan pengaruhnya pada model."),
-        ("5. Optimasi", "SelectKBest dan Grid Search 5-fold."),
-        ("6. Modelling", "Tiga algoritma, metrik, CV, eksperimen, interpretasi."),
-        ("7. Prediksi", "Simulasi satu wine dan prediksi massal lewat CSV."),
-        ("8. Kesimpulan", "Temuan utama dan saran pengembangan."),
+        ("1. Panen data", "Mengenal asal data lalu memeriksa mutunya lewat EDA."),
+        ("2. Penyaringan", "Membersihkan, menskalakan, dan membagi data."),
+        ("3. Peracikan", "PCA, seleksi fitur, Grid Search, dan tiga model."),
+        ("4. Pencicipan", "Menilai satu botol atau satu rak sekaligus."),
     ]
-    for baris in (alur[:4], alur[4:]):
-        cols = st.columns(4)
-        for col, (judul, isi) in zip(cols, baris):
-            with col:
-                kartu(judul, isi)
-        st.write("")
+    for col, (judul, isi) in zip(st.columns(4), alur):
+        with col:
+            kartu(judul, isi)
+    st.caption("Semua angka dihitung langsung dari winequality-red.csv dan winequality-white.csv.")
 
 
 # ----------------------------------------------------------------------------
 # HALAMAN: Tentang Dataset
 # ----------------------------------------------------------------------------
 def halaman_dataset():
-    header("Tentang Dataset", "Wine Quality (Vinho Verde, Portugal), UCI Machine Learning Repository")
+    header("Asal-usul Anggur (Dataset)", "Wine Quality (Vinho Verde, Portugal), UCI Machine Learning Repository")
     gabungan, bersih, df, n_red, n_white = muat_data()
     a = audit_data()
 
@@ -839,7 +822,7 @@ def _fig_boxplot_grid(df):
     fig, ax = plt.subplots(3, 4, figsize=(12, 7))
     for a_, c in zip(ax.ravel(), KOLOM_NUMERIK):
         bp = a_.boxplot(df[c], patch_artist=True)
-        bp["boxes"][0].set_facecolor("#9ecae1")
+        bp["boxes"][0].set_facecolor("#B7B58A")
         a_.set_title(c, fontsize=9)
         a_.set_xticks([])
     ax.ravel()[-1].axis("off")
@@ -850,16 +833,16 @@ def _fig_boxplot_grid(df):
 def _fig_skew_log(df):
     fig, ax = plt.subplots(2, 4, figsize=(12, 5))
     for i, c in enumerate(KOLOM_MIRING_LOG):
-        ax[0, i].hist(df[c], bins=30, color="#6baed6")
+        ax[0, i].hist(df[c], bins=30, color="#B7B58A")
         ax[0, i].set_title(f"{c} (asli)", fontsize=9)
-        ax[1, i].hist(np.log1p(df[c]), bins=30, color="#74c476")
+        ax[1, i].hist(np.log1p(df[c]), bins=30, color="#4F7A5B")
         ax[1, i].set_title(f"{c} (log1p)", fontsize=9)
     fig.tight_layout()
     return fig
 
 
 def halaman_eda():
-    header("Eksplorasi Data (EDA)", "Sepuluh masalah kritis EDA pada dataset Wine Quality (red + white)")
+    header("Membedah Panen (EDA)", "Sepuluh masalah kritis EDA pada dataset Wine Quality (red + white)")
     gabungan, bersih, df, n_red, n_white = muat_data()
     a = audit_data()
 
@@ -1035,7 +1018,7 @@ def halaman_eda():
         bp = ax.boxplot([b.loc[b["quality"] == q, "alcohol"] for q in skor],
                         tick_labels=[str(q) for q in skor], patch_artist=True)
         for box in bp["boxes"]:
-            box.set_facecolor("#9ecae1")
+            box.set_facecolor("#B7B58A")
         ax.set_xlabel("quality")
         ax.set_ylabel("alcohol")
         ax.set_title("Kadar alcohol menurut skor quality")
@@ -1057,7 +1040,7 @@ def halaman_eda():
 # HALAMAN: Preprocessing
 # ----------------------------------------------------------------------------
 def halaman_preprocessing():
-    header("Preprocessing", "Data dibersihkan agar model tidak menghitung dobel dan tidak menghafal")
+    header("Penyaringan (Preprocessing)", "Data dibersihkan agar model tidak menghitung dobel dan tidak menghafal")
     gabungan, bersih, df, n_red, n_white = muat_data()
     a = audit_data()
     X_train, X_test, y_train, y_test = split_data()
@@ -1147,7 +1130,7 @@ def halaman_preprocessing():
 # ----------------------------------------------------------------------------
 
 def halaman_pca():
-    header("Reduksi Dimensi (PCA)", "Meringkas fitur menjadi komponen utama yang menjaga sebagian besar varians")
+    header("Sari Perasan (PCA)", "Meringkas fitur menjadi komponen utama yang menjaga sebagian besar varians")
     with st.expander("Mengapa reduksi dimensi? (ringkasan materi)"):
         st.markdown(
             "- **Tujuan:** membuang gangguan (denoising), menghemat waktu dan memori, dan memudahkan visualisasi.\n"
@@ -1155,7 +1138,7 @@ def halaman_pca():
             "sampel menjadi jarang (sparse), dan model mudah *overfitting*.\n"
             "- **Dua paradigma:** *feature selection* (memilih kolom asli: filter, wrapper, embedded) dan "
             "*feature extraction* (membuat kolom baru dari rangkuman kolom lama, contohnya PCA).\n"
-            "- **Pada proyek ini:** seleksi fitur dilakukan di halaman Teknik Optimasi (SelectKBest), "
+            "- **Pada proyek ini:** seleksi fitur dilakukan di halaman Racikan Terbaik (SelectKBest), "
             "ekstraksi fitur lewat PCA di halaman ini.")
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -1250,7 +1233,7 @@ def halaman_pca():
 # HALAMAN: Teknik Optimasi
 # ----------------------------------------------------------------------------
 def halaman_optimasi():
-    header("Teknik Optimasi", "Seleksi fitur (SelectKBest) dan Hyperparameter Optimization (Grid Search)")
+    header("Racikan Terbaik (Optimasi)", "Seleksi fitur (SelectKBest) dan Hyperparameter Optimization (Grid Search)")
     t1, t2, t3 = st.tabs(["Latar belakang", "Skema & Grid Search", "Hasil sebelum vs sesudah"])
     a = audit_data()
 
@@ -1314,7 +1297,7 @@ def halaman_optimasi():
 # HALAMAN: Modelling & Evaluasi
 # ----------------------------------------------------------------------------
 def halaman_modelling():
-    header("Modelling & Evaluasi", "Tiga algoritma: Logistic Regression, K-NN, dan Decision Tree")
+    header("Uji Cicip Model (Evaluasi)", "Tiga algoritma: Logistic Regression, K-NN, dan Decision Tree")
     a = audit_data()
     X_train, X_test, y_train, y_test = split_data()
     tabel, cm_dict, roc_dict, baseline = evaluasi()
@@ -1477,26 +1460,26 @@ def _isi_contoh(label_target):
 
 
 def halaman_prediksi():
-    header("Prediksi Satu Wine", "Masukkan 11 ukuran kimia dan jenis wine, lalu model memprediksi bagus atau tidak")
-    st.subheader("1. Pilih model dan contoh data")
+    header("Cicip Satu Botol", "Isi profil kimia sebotol wine, lalu lihat penilaian model")
+    st.subheader("1. Pilih pencicip (model) dan botol contoh")
     modelmap = semua_model()
     if "in_jenis" not in st.session_state:
         _isi_median()
 
     c1, c2 = st.columns([1.3, 1])
-    nama_model = c1.selectbox("Model", list(modelmap.keys()), index=0)
-    ambang = c2.slider("Ambang probabilitas bagus", 0.05, 0.95, 0.50, 0.05,
-                       help="Wine diprediksi 'bagus' bila probabilitas ≥ ambang. "
+    nama_model = c1.selectbox("Pencicip (model)", list(modelmap.keys()), index=0)
+    ambang = c2.slider("Seberapa ketat penilaiannya (ambang)", 0.05, 0.95, 0.50, 0.05,
+                       help="Wine dinilai istimewa bila peluangnya ≥ ambang. "
                             "Menurunkan ambang menaikkan recall tetapi menambah false positive.")
     b1, b2, b3, _ = st.columns([1, 1.2, 1.3, 1.5])
-    b1.button("Median semua", on_click=_isi_median, width="stretch")
-    b2.button("Contoh bagus", on_click=_isi_contoh, args=(1,), width="stretch")
-    b3.button("Contoh tidak bagus", on_click=_isi_contoh, args=(0,), width="stretch")
+    b1.button("Botol rata-rata", on_click=_isi_median, width="stretch")
+    b2.button("Botol istimewa", on_click=_isi_contoh, args=(1,), width="stretch")
+    b3.button("Botol biasa", on_click=_isi_contoh, args=(0,), width="stretch")
     if st.session_state.get("contoh_info"):
-        st.caption(f"Form diisi dengan sampel acak dari data uji yang kelas aktualnya "
+        st.caption(f"Botol diambil acak dari data uji. Kelas aslinya "
                    f"**{st.session_state['contoh_info']}**.")
 
-    st.subheader("2. Ukuran kimia wine")
+    st.subheader("2. Profil kimia botol")
     batas = _batas_fitur()
     kiri, kanan = st.columns([1.5, 1])
     with kiri:
@@ -1513,26 +1496,26 @@ def halaman_prediksi():
     x_baru = pd.DataFrame([{**nilai, "jenis": jenis}])[list(X_train.columns)]
 
     with kanan:
-        st.subheader("Hasil prediksi")
+        st.subheader("Hasil cicip")
         proba = float(modelmap[nama_model].predict_proba(x_baru)[0, 1])
         if proba >= ambang:
-            st.success(f"**Bagus** (is_good = 1) menurut {nama_model}")
+            st.success(f"**Istimewa** (is_good = 1) menurut {nama_model}")
         else:
-            st.warning(f"**Tidak bagus** (is_good = 0) menurut {nama_model}")
-        st.metric("Probabilitas wine bagus", f"{proba * 100:.1f}%".replace(".", ","))
+            st.warning(f"**Biasa** (is_good = 0) menurut {nama_model}")
+        st.metric("Peluang istimewa", f"{proba * 100:.1f}%".replace(".", ","))
         st.progress(min(max(proba, 0.0), 1.0))
         st.caption(f"Ambang yang dipakai: {ambang:.2f}")
 
-        st.subheader("Perbandingan semua model")
+        st.subheader("Pendapat semua pencicip")
         baris = []
         for nama, p in modelmap.items():
             pr = float(p.predict_proba(x_baru)[0, 1])
             baris.append({"Model": nama, "P(bagus) %": round(pr * 100, 1),
                           "Prediksi": LABEL_KELAS[int(pr >= ambang)]})
         st.dataframe(pd.DataFrame(baris).set_index("Model"))
-    with st.expander("Data input yang dikirim ke model"):
+    with st.expander("Lihat data botol yang dikirim ke model"):
         st.dataframe(x_baru, hide_index=True)
-    st.caption("Aplikasi ini untuk pembelajaran; hasil prediksi bukan pengganti penilaian ahli.")
+    st.caption("Aplikasi ini untuk pembelajaran; penilaian model bukan pengganti sommelier.")
 
 
 # ----------------------------------------------------------------------------
@@ -1565,7 +1548,7 @@ def prediksi_dataframe(data, model, jenis_default, ambang):
 
 
 def halaman_massal():
-    header("Prediksi Massal (CSV)", "Unggah berkas CSV berisi banyak wine, model memprediksi semuanya sekaligus")
+    header("Cicip Satu Rak (CSV)", "Unggah daftar wine dalam CSV dan nilai semuanya sekaligus")
     with st.expander("Format berkas yang diterima", expanded=True):
         st.markdown(
             "- Wajib memuat **11 kolom fitur** dengan nama seperti pada dataset "
@@ -1580,11 +1563,11 @@ def halaman_massal():
 
     modelmap = semua_model()
     c1, c2, c3 = st.columns([1.3, 1, 1])
-    nama_model = c1.selectbox("Model", list(modelmap.keys()))
-    ambang = c2.slider("Ambang probabilitas bagus", 0.05, 0.95, 0.50, 0.05)
+    nama_model = c1.selectbox("Pencicip (model)", list(modelmap.keys()))
+    ambang = c2.slider("Seberapa ketat penilaiannya (ambang)", 0.05, 0.95, 0.50, 0.05)
     jenis_default = c3.radio("Jenis jika kolom `jenis` tidak ada", ["red", "white"], horizontal=True)
 
-    up = st.file_uploader("Unggah CSV", type=["csv"])
+    up = st.file_uploader("Unggah daftar wine (CSV)", type=["csv"])
     if up is None:
         st.info("Unggah berkas CSV untuk memulai, atau unduh contoh format di atas.")
         return
@@ -1597,11 +1580,11 @@ def halaman_massal():
 
     n_bagus = int((hasil["prediksi"] == "Bagus").sum())
     c1, c2, c3 = st.columns(3)
-    c1.metric("Jumlah wine", fmt(len(hasil)))
-    c2.metric("Diprediksi bagus", fmt(n_bagus))
-    c3.metric("Diprediksi tidak bagus", fmt(len(hasil) - n_bagus))
+    c1.metric("Botol dinilai", fmt(len(hasil)))
+    c2.metric("Istimewa", fmt(n_bagus))
+    c3.metric("Biasa", fmt(len(hasil) - n_bagus))
     st.dataframe(hasil)
-    st.download_button("Unduh hasil prediksi (CSV)", hasil.to_csv(index=False).encode("utf-8"),
+    st.download_button("Unduh hasil cicip (CSV)", hasil.to_csv(index=False).encode("utf-8"),
                        "hasil_prediksi_wine.csv", "text/csv")
 
     if y is not None and y.notna().sum() > 0:
@@ -1616,7 +1599,7 @@ def halaman_massal():
         st.dataframe(pd.DataFrame([m]).round(4), hide_index=True)
         cm = confusion_matrix(yt, yp, labels=[0, 1])
         fig, ax = plt.subplots(figsize=(3.6, 3.2))
-        ConfusionMatrixDisplay(cm, display_labels=LABEL_KELAS).plot(ax=ax, colorbar=False, cmap="Blues")
+        ConfusionMatrixDisplay(cm, display_labels=LABEL_KELAS).plot(ax=ax, colorbar=False, cmap="RdPu")
         fig.tight_layout()
         tampilkan(fig)
         st.caption("Catatan: bila berkas berisi wine yang juga dipakai melatih model, "
@@ -1627,7 +1610,7 @@ def halaman_massal():
 # HALAMAN: Kesimpulan & Saran
 # ----------------------------------------------------------------------------
 def halaman_kesimpulan():
-    header("Kesimpulan & Saran", "Ringkasan temuan; semua angka dihitung dari hasil model di atas")
+    header("Catatan Penutup (Kesimpulan)", "Ringkasan temuan; semua angka dihitung dari hasil model di atas")
     a = audit_data()
     tabel, _, _, baseline = evaluasi()
     cv = validasi_silang()
@@ -1721,7 +1704,7 @@ def halaman_kesimpulan():
     st.header("Saran")
     st.markdown(
         "1. **Atur ambang probabilitas.** Bila tujuan utama menemukan wine bagus (recall tinggi), "
-        "turunkan ambang pada halaman prediksi atau pilih ambang dari kurva precision-recall.\n"
+        "turunkan ambang pada halaman pencicipan atau pilih ambang dari kurva precision-recall.\n"
         f"2. **Tangani ketimpangan kelas** (rasio {fmt(a['rasio'], 2)} : 1) dengan SMOTE atau "
         "penyesuaian bobot kelas yang lebih halus.\n"
         "3. **Coba model ensemble** seperti Random Forest atau Gradient Boosting yang biasanya "
@@ -1736,21 +1719,21 @@ def halaman_kesimpulan():
 # Navigasi bergrup
 # ----------------------------------------------------------------------------
 halaman = st.navigation({
-    "Pengantar": [
-        st.Page(halaman_beranda, title="Beranda", icon=":material/home:", url_path="beranda", default=True),
-        st.Page(halaman_dataset, title="Tentang Dataset", icon=":material/database:", url_path="dataset"),
-        st.Page(halaman_eda, title="Eksplorasi Data (EDA)", icon=":material/bar_chart:", url_path="eda"),
+    "Kebun Anggur": [
+        st.Page(halaman_beranda, title="Pintu Cellar", icon=":material/door_front:", url_path="beranda", default=True),
+        st.Page(halaman_dataset, title="Asal-usul Anggur (Dataset)", icon=":material/eco:", url_path="dataset"),
+        st.Page(halaman_eda, title="Membedah Panen (EDA)", icon=":material/search:", url_path="eda"),
     ],
-    "Pengolahan & Model": [
-        st.Page(halaman_preprocessing, title="Preprocessing", icon=":material/tune:", url_path="preprocessing"),
-        st.Page(halaman_pca, title="Reduksi Dimensi (PCA)", icon=":material/scatter_plot:", url_path="pca"),
-        st.Page(halaman_optimasi, title="Teknik Optimasi", icon=":material/auto_fix_high:", url_path="optimasi"),
-        st.Page(halaman_modelling, title="Modelling & Evaluasi", icon=":material/model_training:", url_path="modelling"),
+    "Ruang Fermentasi": [
+        st.Page(halaman_preprocessing, title="Penyaringan (Preprocessing)", icon=":material/filter_alt:", url_path="preprocessing"),
+        st.Page(halaman_pca, title="Sari Perasan (PCA)", icon=":material/water_drop:", url_path="pca"),
+        st.Page(halaman_optimasi, title="Racikan Terbaik (Optimasi)", icon=":material/science:", url_path="optimasi"),
+        st.Page(halaman_modelling, title="Uji Cicip Model (Evaluasi)", icon=":material/local_bar:", url_path="modelling"),
     ],
-    "Penerapan": [
-        st.Page(halaman_prediksi, title="Prediksi Satu Wine", icon=":material/wine_bar:", url_path="prediksi"),
-        st.Page(halaman_massal, title="Prediksi Massal (CSV)", icon=":material/upload_file:", url_path="massal"),
-        st.Page(halaman_kesimpulan, title="Kesimpulan & Saran", icon=":material/task_alt:", url_path="kesimpulan"),
+    "Meja Cicip": [
+        st.Page(halaman_prediksi, title="Cicip Satu Botol", icon=":material/wine_bar:", url_path="prediksi"),
+        st.Page(halaman_massal, title="Cicip Satu Rak (CSV)", icon=":material/shelves:", url_path="massal"),
+        st.Page(halaman_kesimpulan, title="Catatan Penutup", icon=":material/history_edu:", url_path="kesimpulan"),
     ],
 })
 
