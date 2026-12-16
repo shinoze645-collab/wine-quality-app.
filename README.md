@@ -9,9 +9,9 @@ memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 |---|---|---|
 | Pengantar | Beranda | Ringkasan proyek, KPI, masalah utama, alur website |
 | | Tentang Dataset | Latar belakang, struktur fitur, data mentah, distribusi kualitas |
-| | Eksplorasi Data (EDA) | Kualitas data, outlier, skewness, korelasi, VIF, red vs white |
+| | Eksplorasi Data (EDA) | 10 masalah kritis EDA: struktur, missing, duplikat, outlier, skewness, korelasi/VIF, kelas, skala, validitas, hubungan target |
 | Pengolahan & Model | Preprocessing | Cleaning, sebelum vs sesudah scaling, split stratified, pipeline |
-| | Reduksi Dimensi (PCA) | Scree plot, proyeksi 2D, loadings, perbandingan model dengan/tanpa PCA |
+| | Reduksi Dimensi (PCA) | Scree plot, loadings, proyeksi 2D, pipeline PCA + HistGradientBoosting dengan tuning, pembanding tanpa PCA, uji assertion |
 | | Teknik Optimasi | SelectKBest + Grid Search 5-fold untuk 3 model |
 | | Modelling & Evaluasi | Metrik, CV, confusion matrix, ROC, eksperimen, interpretasi |
 | Penerapan | Prediksi Satu Wine | Slider 11 fitur kimia, pilih jenis, model, dan ambang probabilitas |
@@ -38,7 +38,7 @@ memakai dataset *Wine Quality* (wine merah + putih, Vinho Verde).
 ```
 
 ## Penyusun
-Wisda Indah Sapira (241011403294) dan Pracoyo Tri Setiyo (24101402152)
+Wisda Indah Sapira (241011403294) dan Pracoyo Tri Setiyo (241011402152)
 
 ## Menjalankan secara lokal
 ```bash
