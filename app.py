@@ -18,6 +18,7 @@ import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 from sklearn.compose import ColumnTransformer  # noqa: E402
 from sklearn.decomposition import PCA  # noqa: E402
+from sklearn.ensemble import HistGradientBoostingClassifier  # noqa: E402
 from sklearn.feature_selection import SelectKBest, f_classif  # noqa: E402
 from sklearn.impute import SimpleImputer  # noqa: E402
 from sklearn.linear_model import LogisticRegression  # noqa: E402
@@ -25,6 +26,7 @@ from sklearn.metrics import (  # noqa: E402
     ConfusionMatrixDisplay,
     RocCurveDisplay,
     accuracy_score,
+    classification_report,
     confusion_matrix,
     f1_score,
     precision_score,
@@ -33,6 +35,7 @@ from sklearn.metrics import (  # noqa: E402
 )
 from sklearn.model_selection import (  # noqa: E402
     GridSearchCV,
+    RandomizedSearchCV,
     StratifiedKFold,
     cross_val_score,
     train_test_split,
@@ -360,8 +363,8 @@ def analisis_pca(target_varians):
     kumulatif = np.cumsum(pca.explained_variance_ratio_)
     n_komp = int(np.argmax(kumulatif >= target_varians) + 1)
     proj = pca.transform(Z)[:, :2]
-    loadings = pd.DataFrame(pca.components_[:2].T, index=nama, columns=["PC1", "PC2"])
-    loadings = loadings.reindex(loadings["PC1"].abs().sort_values(ascending=False).index).round(3)
+    loadings = pd.DataFrame(pca.components_[:3].T, index=nama,
+                            columns=["PC1", "PC2", "PC3"]).round(3)
     return {
         "n_asli": Z.shape[1], "n_komp": n_komp,
         "rasio": pca.explained_variance_ratio_, "kumulatif": kumulatif,
@@ -391,6 +394,75 @@ def perbandingan_pca(target_varians):
     tabel = pd.DataFrame(baris).set_index("Model").round(4)
     tabel["Selisih AUC"] = (tabel["AUC dengan PCA"] - tabel["AUC tanpa PCA"]).round(4)
     return tabel
+
+
+@st.cache_resource(show_spinner="Menjalankan RandomizedSearchCV (PCA + HistGradientBoosting)...")
+def pipeline_pca_hgb():
+    """Pipeline end-to-end: preprocessor -> PCA -> HistGradientBoosting, dengan tuning,
+    pembanding tanpa PCA, dan uji kriteria keberhasilan (assertion)."""
+    X_train, X_test, y_train, y_test = split_data()
+    pipe = Pipeline([
+        ("prep", buat_preprocessor()),
+        ("pca", PCA(n_components=0.95, random_state=RANDOM_STATE)),
+        ("model", HistGradientBoostingClassifier(class_weight="balanced",
+                                                  random_state=RANDOM_STATE)),
+    ])
+    dist = {
+        "pca__n_components": [0.85, 0.90, 0.95],
+        "model__max_depth": [3, 4, 5],
+        "model__max_iter": [50, 100],
+        "model__learning_rate": [0.03, 0.1],
+    }
+    cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=RANDOM_STATE)
+    search = RandomizedSearchCV(pipe, dist, n_iter=4, scoring="roc_auc", cv=cv,
+                                random_state=RANDOM_STATE, n_jobs=-1)
+    search.fit(X_train, y_train)
+    best, bp = search.best_estimator_, search.best_params_
+
+    tanpa = Pipeline([
+        ("prep", buat_preprocessor()),
+        ("model", HistGradientBoostingClassifier(
+            class_weight="balanced", max_depth=bp["model__max_depth"],
+            max_iter=bp["model__max_iter"], learning_rate=bp["model__learning_rate"],
+            random_state=RANDOM_STATE)),
+    ]).fit(X_train, y_train)
+
+    def ringkas(model):
+        prob = model.predict_proba(X_test)[:, 1]
+        pred = model.predict(X_test)
+        return {"ROC-AUC": roc_auc_score(y_test, prob), "Accuracy": accuracy_score(y_test, pred),
+                "Precision (bagus)": precision_score(y_test, pred, zero_division=0),
+                "Recall (bagus)": recall_score(y_test, pred), "F1 (bagus)": f1_score(y_test, pred)}
+
+    banding = pd.DataFrame({"Dengan PCA": ringkas(best), "Tanpa PCA": ringkas(tanpa)}).T.round(4)
+
+    # --- uji kriteria keberhasilan (5 assertion) ---
+    Xtr = best.named_steps["prep"].transform(X_train)
+    Xte = best.named_steps["prep"].transform(X_test)
+    blok = Xtr[:, len(KOLOM_ROBUST):len(KOLOM_ROBUST) + len(KOLOM_STANDAR)]
+    asing = X_test.head(3).copy()
+    asing["jenis"] = "rose"
+    try:
+        hasil_asing = best.predict(asing)
+        lulus5, detil5 = True, f"prediksi berhasil {[int(v) for v in hasil_asing]}"
+    except Exception as e:  # pragma: no cover
+        lulus5, detil5 = False, str(e)[:60]
+    cek = [
+        ("1. Tanpa NaN / inf", bool(not np.isnan(Xtr).any() and np.isfinite(Xtr).all()), "matriks hasil preprocessing"),
+        ("2. Tipe data numerik", bool(np.issubdtype(Xtr.dtype, np.number)), str(Xtr.dtype)),
+        ("3. Jumlah kolom latih = uji", Xtr.shape[1] == Xte.shape[1], f"{Xtr.shape[1]} = {Xte.shape[1]}"),
+        ("4. Kolom StandardScaler terpusat di 0 dan std ≈ 1",
+         bool(np.all(np.abs(blok.mean(axis=0)) < 0.1) and np.all(np.abs(blok.std(axis=0) - 1) < 0.1)),
+         f"|mean| maks = {np.abs(blok.mean(axis=0)).max():.4f}"),
+        ("5. Kategori asing ('rose') tidak membuat error", lulus5, detil5),
+    ]
+    asersi = pd.DataFrame([{"Uji": n, "Detail": d, "Status": "Lulus" if ok else "Gagal"}
+                           for n, ok, d in cek])
+    laporan = pd.DataFrame(classification_report(
+        y_test, best.predict(X_test), target_names=LABEL_KELAS, output_dict=True)).T.round(2)
+    return {"params": bp, "cv": float(search.best_score_), "banding": banding,
+            "asersi": asersi, "laporan": laporan,
+            "n_komp": int(best.named_steps["pca"].n_components_)}
 
 
 # ---- Optimasi (SelectKBest + GridSearchCV) ----------------------------------
@@ -759,108 +831,226 @@ def halaman_dataset():
 # ----------------------------------------------------------------------------
 # HALAMAN: EDA
 # ----------------------------------------------------------------------------
+
+KOLOM_MIRING_LOG = ["residual sugar", "chlorides", "free sulfur dioxide", "sulphates"]
+
+
+def _fig_boxplot_grid(df):
+    fig, ax = plt.subplots(3, 4, figsize=(12, 7))
+    for a_, c in zip(ax.ravel(), KOLOM_NUMERIK):
+        bp = a_.boxplot(df[c], patch_artist=True)
+        bp["boxes"][0].set_facecolor("#9ecae1")
+        a_.set_title(c, fontsize=9)
+        a_.set_xticks([])
+    ax.ravel()[-1].axis("off")
+    fig.tight_layout()
+    return fig
+
+
+def _fig_skew_log(df):
+    fig, ax = plt.subplots(2, 4, figsize=(12, 5))
+    for i, c in enumerate(KOLOM_MIRING_LOG):
+        ax[0, i].hist(df[c], bins=30, color="#6baed6")
+        ax[0, i].set_title(f"{c} (asli)", fontsize=9)
+        ax[1, i].hist(np.log1p(df[c]), bins=30, color="#74c476")
+        ax[1, i].set_title(f"{c} (log1p)", fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
 def halaman_eda():
-    header("Eksplorasi Data (EDA)")
-    gabungan, bersih, df, _, _ = muat_data()
+    header("Eksplorasi Data (EDA)", "Sepuluh masalah kritis EDA pada dataset Wine Quality (red + white)")
+    gabungan, bersih, df, n_red, n_white = muat_data()
     a = audit_data()
 
-    st.header("Pemeriksaan kualitas data mentah")
-    st.markdown("**Pemeriksaan bersih**")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Data kosong (missing)", fmt(a["missing"]))
-    c2.metric("Baris duplikat (data gabungan)", fmt(a["n_duplikat"]),
-              help="Baris persis sama pada data red + white. Dihapus dengan drop_duplicates.")
-    c3.metric("Anomali fisik (nilai negatif)", fmt(a["negatif"]),
-              help="Baris yang memiliki nilai negatif pada fitur numerik (tidak mungkin secara fisik).")
-    c4.metric("Nilai nol", f"{fmt(a['pct_nol'], 2)}%",
-              help="Persentase sel bernilai 0. Umumnya dari citric acid, yang boleh nol.")
-
-    st.markdown("**Temuan yang perlu diperhatikan**")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Baris mengandung outlier (IQR)", fmt(a["n_outlier_baris"]),
-              help="Baris dengan minimal satu fitur di luar [Q1 - 1,5·IQR, Q3 + 1,5·IQR].")
-    c2.metric(f"Fitur sangat miring (|skew| > 1)", f"{a['n_miring']} dari {len(KOLOM_NUMERIK)}")
+    c2.metric("Baris duplikat", fmt(a["n_duplikat"]),
+              help="Baris persis sama pada data gabungan; dihapus dengan drop_duplicates.")
+    c3.metric("Baris mengandung outlier (IQR)", fmt(a["n_outlier_baris"]))
+    c4.metric("Fitur sangat miring (|skew| > 1)", f"{a['n_miring']} dari {len(KOLOM_NUMERIK)}")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Fitur dengan VIF > 10", f"{a['n_vif']} dari {len(KOLOM_NUMERIK)}")
+    c2.metric("Disparitas skala (std)", f"{fmt(a['disparitas'])}x")
     c3.metric("Rasio tidak bagus : bagus", f"{fmt(a['rasio'], 2)} : 1")
-    st.caption(f"Setelah duplikat dihapus tersisa {fmt(a['n_bersih'])} baris dari "
-               f"{fmt(a['n_gabungan'])}. Nilai nol pada `citric acid` valid secara kimia.")
+    c4.metric("Anomali fisik (nilai negatif)", fmt(a["negatif"]))
+    st.caption("Pemeriksaan 1–3 dilakukan pada data gabungan mentah; pemeriksaan 4–10 pada data "
+               f"bersih ({fmt(a['n_bersih'])} baris, duplikat sudah dihapus).")
 
-    st.header("Jelajah fitur")
-    t1, t2, t3, t4, t5 = st.tabs(["Distribusi per kelas", "Outlier & skewness",
-                                  "Korelasi antar fitur", "Multikolinearitas (VIF)",
-                                  "Red vs White"])
-    with t1:
+    t = st.tabs(["1 Struktur", "2 Missing & nol", "3 Duplikat", "4 Outlier", "5 Skewness",
+                 "6 Korelasi & VIF", "7 Kelas", "8 Skala", "9 Validitas", "10 Target & jenis"])
+    b = bersih
+
+    with t[0]:
+        st.markdown("Struktur dan tipe data: tipe yang salah (mis. angka terbaca teks) akan "
+                    "merusak seluruh analisis berikutnya.")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Wine merah", fmt(n_red))
+        c2.metric("Wine putih", fmt(n_white))
+        c3.metric("Gabungan", f"{fmt(len(gabungan))} × {gabungan.shape[1]}")
+        tipe = pd.DataFrame({"Tipe data": gabungan.dtypes.astype(str),
+                             "Tidak kosong": gabungan.notna().sum()})
+        st.dataframe(tipe)
+        st.subheader("Statistik deskriptif (data gabungan)")
+        st.dataframe(gabungan[KOLOM_NUMERIK + ["quality"]].describe().T.round(3))
+        st.info("Rentang tiap fitur sangat berbeda: `total sulfur dioxide` bernilai hingga ratusan, "
+                "sedangkan `density` hanya bergerak di sekitar 0,99. `residual sugar` memiliki "
+                "maksimum jauh di atas median, tanda adanya nilai ekstrem.")
+
+    with t[1]:
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("Missing value per kolom")
+            st.dataframe(gabungan.isna().sum().rename("Missing").to_frame())
+        with c2:
+            st.subheader("Jumlah nilai 0 pada fitur")
+            nol = (gabungan[KOLOM_NUMERIK] == 0).sum()
+            nol = nol[nol > 0]
+            st.dataframe(nol.rename("Jumlah nol").to_frame() if len(nol) else
+                         pd.DataFrame({"Jumlah nol": []}))
+        st.info("Tidak ada missing value. Nilai nol hanya muncul pada `citric acid`; asam sitrat "
+                "memang bisa tidak ditambahkan pada sebagian wine, sehingga nol dianggap nilai asli "
+                "dan tidak diimputasi. Pipeline tetap memasang imputer agar siap menerima data "
+                "yang tidak lengkap.")
+
+    with t[2]:
+        baris = []
+        for nama, d in [("red", gabungan[gabungan["jenis"] == "red"]),
+                        ("white", gabungan[gabungan["jenis"] == "white"])]:
+            n = int(d.drop(columns="jenis").duplicated().sum())
+            baris.append({"Data": nama, "Baris": len(d), "Duplikat": n,
+                          "Persen (%)": round(n / len(d) * 100, 1)})
+        n_all = a["n_duplikat"]
+        baris.append({"Data": "gabungan", "Baris": len(gabungan), "Duplikat": n_all,
+                      "Persen (%)": round(n_all / len(gabungan) * 100, 1)})
+        st.dataframe(pd.DataFrame(baris), hide_index=True)
+        n_tanpa_jenis = int(gabungan.drop(columns="jenis").duplicated().sum())
+        st.info(f"Duplikat berbahaya karena salinan satu baris bisa jatuh ke data latih sekaligus "
+                f"data uji sehingga performa tampak lebih baik dari kenyataan. Setelah dihapus "
+                f"tersisa {fmt(a['n_bersih'])} baris. Bila kolom `jenis` diabaikan terhitung "
+                f"{fmt(n_tanpa_jenis)} baris berulang; selisih {n_tanpa_jenis - n_all} baris adalah "
+                "pasangan identik yang muncul di wine merah dan putih, yang tidak dihapus karena "
+                "jenisnya berbeda.")
+
+    with t[3]:
+        out = a["outlier_per_fitur"]
+        tabel = pd.DataFrame({"Jumlah outlier": out, "Persen (%)": (out / len(b) * 100).round(1)})
+        c1, c2 = st.columns([1, 2])
+        with c1:
+            st.dataframe(tabel)
+        with c2:
+            tampilkan(_fig_boxplot_grid(b))
+        st.info("Outlier **tidak dihapus**: nilai-nilai itu masih masuk akal secara kimiawi dan "
+                "sebagian muncul karena wine merah dan putih berkarakter berbeda. Pilihan yang "
+                "lebih aman adalah penskalaan robust dan model yang tahan pencilan seperti pohon keputusan.")
+
+    with t[4]:
+        sk = a["skew"]
+        log_sk = np.log1p(b[KOLOM_MIRING_LOG]).skew()
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("Skewness per fitur")
+            st.dataframe(sk.round(2).rename("Skewness").to_frame())
+        with c2:
+            st.subheader("Sebelum vs sesudah log1p")
+            st.dataframe(pd.DataFrame({"Sebelum": sk[KOLOM_MIRING_LOG].round(2),
+                                       "Sesudah log1p": log_sk.round(2)}))
+        tampilkan(_fig_skew_log(b))
+        st.info(f"Fitur paling miring adalah `{sk.index[0]}` (skewness {sk.iloc[0]:.2f}). "
+                "Transformasi log1p memperbaiki sebagian fitur, tetapi ekor panjang `chlorides` "
+                "tidak teratasi hanya dengan log1p. Satu jenis transformasi tidak otomatis cocok "
+                "untuk semua fitur, sehingga fitur miring ditangani RobustScaler di dalam pipeline.")
+
+    with t[5]:
+        tampilkan(fig_korelasi(df))
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("Pasangan fitur |r| > 0,7")
+            if len(a["pasangan"]):
+                st.dataframe(a["pasangan"], hide_index=True)
+            else:
+                st.write("Tidak ada pasangan dengan |r| > 0,7.")
+        with c2:
+            st.subheader("VIF per fitur")
+            st.dataframe(a["vif"].rename("VIF").to_frame())
+        st.info("VIF mengukur seberapa besar sebuah fitur dapat dijelaskan fitur lain; **VIF > 10** "
+                f"menandakan multikolinearitas serius. {a['n_vif']} fitur melewati batas "
+                f"({', '.join(a['vif'][a['vif'] > 10].index) or '-'}), masuk akal karena kerapatan "
+                "cairan ditentukan oleh gula dan alkohol. Model linear sebaiknya berhati-hati, "
+                "sedangkan model berbasis pohon relatif tidak terganggu.")
+
+    with t[6]:
+        c1, c2 = st.columns(2)
+        with c1:
+            tampilkan(fig_distribusi_quality(b))
+        with c2:
+            tampilkan(fig_distribusi_kelas(df["is_good"]))
+        hitung = b["quality"].value_counts().sort_index()
+        st.dataframe(pd.DataFrame({"Skor quality": hitung.index, "Jumlah": hitung.values,
+                                   "Persen": (hitung.values / len(b) * 100).round(1)}),
+                     hide_index=True)
+        st.info(f"Setelah label biner (quality ≥ 7), hanya {a['n_bagus'] / a['n_bersih'] * 100:.1f}% "
+                f"data berkelas bagus. Menebak \"tidak bagus\" terus sudah akurat "
+                f"{(1 - a['n_bagus'] / a['n_bersih']) * 100:.1f}%, sehingga data dibagi stratified, "
+                "kelas diberi bobot, dan evaluasi memakai recall, F1, dan ROC-AUC.")
+
+    with t[7]:
+        skala = b[KOLOM_NUMERIK].agg(["min", "max", "mean", "std"]).T.round(4)
+        st.dataframe(skala)
+        z = (b[KOLOM_NUMERIK] - b[KOLOM_NUMERIK].mean()) / b[KOLOM_NUMERIK].std(ddof=0)
+        st.subheader("Setelah standardisasi (contoh)")
+        st.dataframe(pd.DataFrame({"mean": z.mean().round(3), "std": z.std(ddof=0).round(3)}))
+        st.info("Perbedaan skala sangat jauh. Setelah standardisasi semua fitur bermean 0 dan std 1. "
+                "Di sini scaler dihitung pada seluruh data hanya untuk memperlihatkan efeknya; pada "
+                "pemodelan sebenarnya scaler dilatih pada **data latih saja** di dalam Pipeline "
+                "agar tidak terjadi kebocoran informasi.")
+
+    with t[8]:
+        cek = {
+            "free SO₂ > total SO₂": int((b["free sulfur dioxide"] > b["total sulfur dioxide"]).sum()),
+            "pH di luar 2,5 – 4,5": int((~b["pH"].between(2.5, 4.5)).sum()),
+            "alkohol di luar 5 – 20": int((~b["alcohol"].between(5, 20)).sum()),
+            "nilai negatif pada fitur": int((b[KOLOM_NUMERIK] < 0).sum().sum()),
+            "quality di luar 0 – 10": int((~b["quality"].between(0, 10)).sum()),
+            "citric acid > fixed acidity": int((b["citric acid"] > b["fixed acidity"]).sum()),
+        }
+        st.dataframe(pd.DataFrame({"Aturan validitas": list(cek), "Baris melanggar": list(cek.values())}),
+                     hide_index=True)
+        st.subheader("Baris dengan density > 1,01")
+        st.dataframe(b[b["density"] > 1.01][["density", "residual sugar", "alcohol", "jenis"]])
+        st.info("Tidak ada baris yang melanggar aturan domain. Baris ber-density sangat tinggi "
+                "konsisten dengan residual sugar yang sangat tinggi (gula menaikkan kerapatan), "
+                "sehingga bukan salah input, tetapi tetap titik ekstrem yang perlu diwaspadai pada model linear.")
+
+    with t[9]:
+        kor_q = b[KOLOM_NUMERIK + ["quality"]].corr()["quality"].drop("quality")
+        kor_g = df[KOLOM_NUMERIK + ["is_good"]].corr()["is_good"].drop("is_good")
+        kor = pd.DataFrame({"Korelasi dengan quality": kor_q.round(3),
+                            "Korelasi dengan is_good": kor_g.round(3)})
+        st.dataframe(kor.sort_values("Korelasi dengan quality", key=abs, ascending=False))
+        st.subheader("Rata-rata fitur menurut jenis wine")
+        st.dataframe(b.groupby("jenis")[KOLOM_NUMERIK + ["quality"]].mean().T.round(3))
+        fig, ax = plt.subplots(figsize=(6, 3.6))
+        skor = sorted(b["quality"].unique())
+        bp = ax.boxplot([b.loc[b["quality"] == q, "alcohol"] for q in skor],
+                        tick_labels=[str(q) for q in skor], patch_artist=True)
+        for box in bp["boxes"]:
+            box.set_facecolor("#9ecae1")
+        ax.set_xlabel("quality")
+        ax.set_ylabel("alcohol")
+        ax.set_title("Kadar alcohol menurut skor quality")
+        fig.tight_layout()
+        tampilkan(fig)
+        st.subheader("Distribusi fitur menurut kelas (bagus vs tidak bagus)")
         kolom = st.selectbox("Pilih fitur", KOLOM_NUMERIK, index=KOLOM_NUMERIK.index("alcohol"))
         c1, c2 = st.columns(2)
         with c1:
             tampilkan(fig_histogram(df, kolom))
         with c2:
             tampilkan(fig_boxplot(df, kolom))
-        st.caption(f"Rata-rata `{kolom}`: tidak bagus = "
-                   f"{df.loc[df['is_good'] == 0, kolom].mean():.3f}, bagus = "
-                   f"{df.loc[df['is_good'] == 1, kolom].mean():.3f}.")
-        st.subheader("Rata-rata fitur menurut kelas")
-        rata = df.groupby("is_good")[KOLOM_NUMERIK].mean().T.round(3)
-        rata.columns = ["Tidak bagus", "Bagus"]
-        rata["Selisih relatif (%)"] = ((rata["Bagus"] - rata["Tidak bagus"])
-                                      / rata["Tidak bagus"].abs() * 100).round(1)
-        st.dataframe(rata.sort_values("Selisih relatif (%)", key=abs, ascending=False))
-
-    with t2:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.subheader("Outlier per fitur (IQR)")
-            st.dataframe(a["outlier_per_fitur"].rename("Jumlah outlier").to_frame())
-        with c2:
-            st.subheader("Skewness per fitur")
-            st.dataframe(a["skew"].round(3).rename("Skewness").to_frame())
-        st.info("Outlier dipertahankan karena nilai ekstrem pada data kimia wine umumnya "
-                "valid (bukan kesalahan input). Fitur bersebaran miring/berekor panjang "
-                "ditangani dengan **RobustScaler** yang memakai median dan IQR.")
-
-    with t3:
-        tampilkan(fig_korelasi(df))
-        c1, c2 = st.columns(2)
-        with c1:
-            st.subheader("Korelasi fitur terhadap `is_good`")
-            kt = (df[KOLOM_NUMERIK + ["is_good"]].corr()["is_good"].drop("is_good")
-                  .sort_values(key=abs, ascending=False).round(3))
-            st.dataframe(kt.rename("Korelasi").to_frame())
-        with c2:
-            st.subheader("Pasangan fitur |r| > 0,7")
-            if len(a["pasangan"]):
-                st.dataframe(a["pasangan"], hide_index=True)
-            else:
-                st.write("Tidak ada pasangan fitur dengan |r| > 0,7.")
-
-    with t4:
-        st.markdown("*Variance Inflation Factor* (VIF) mengukur seberapa besar sebuah fitur "
-                    "dapat dijelaskan oleh fitur lain. **VIF > 10** menandakan multikolinearitas kuat.")
-        c1, c2 = st.columns([1, 1.3])
-        with c1:
-            st.dataframe(a["vif"].rename("VIF").to_frame())
-        with c2:
-            fig, ax = plt.subplots(figsize=(6, 4))
-            v = a["vif"].iloc[::-1]
-            ax.barh(v.index, v.values, color=[AKSEN if x > 10 else ABU for x in v.values])
-            ax.axvline(10, color="black", ls="--", lw=1)
-            ax.set_title("VIF per fitur (garis putus = 10)")
-            ax.spines[["top", "right"]].set_visible(False)
-            fig.tight_layout()
-            tampilkan(fig)
-        st.info(f"{a['n_vif']} dari {len(KOLOM_NUMERIK)} fitur memiliki VIF > 10. "
-                "Multikolinearitas berpengaruh pada bobot Logistic Regression (sulit dibaca "
-                "per fitur), sedangkan Decision Tree relatif tahan terhadapnya.")
-
-    with t5:
-        per = df.groupby("jenis")["is_good"].agg(["count", "sum", "mean"])
-        per.columns = ["Jumlah sampel", "Jumlah wine bagus", "Proporsi bagus (%)"]
-        per["Proporsi bagus (%)"] = (per["Proporsi bagus (%)"] * 100).round(2)
-        st.dataframe(per)
-        rj = df.groupby("jenis")[KOLOM_NUMERIK].mean().T.round(3)
-        st.subheader("Rata-rata fitur menurut jenis")
-        st.dataframe(rj)
-        st.caption("Perbedaan profil kimia red dan white inilah yang membuat `jenis` "
-                   "disertakan sebagai fitur kategori.")
+        st.info(f"`{kor_q.abs().idxmax()}` memiliki korelasi terkuat dengan quality "
+                f"({kor_q[kor_q.abs().idxmax()]:+.3f}). Wine merah dan putih berbeda cukup jauh "
+                "(mis. total sulfur dioxide dan residual sugar), sehingga kolom `jenis` dipertahankan sebagai fitur.")
 
 
 # ----------------------------------------------------------------------------
@@ -928,6 +1118,10 @@ def halaman_preprocessing():
         st.info(f"Selisih AUC terbesar terjadi pada **{terbesar}** ({ts.loc[terbesar, 'Selisih']:+.4f}). "
                 "Model berbasis jarak (K-NN) sangat sensitif terhadap skala, sedangkan "
                 "Decision Tree hanya memakai urutan nilai sehingga hampir tidak terpengaruh.")
+        st.caption(f"Logistic Regression hanya berubah {ts.loc['Logistic Regression', 'Selisih']:+.4f}: "
+                   "dengan max_iter besar solver tetap konvergen dan fiturnya hanya belasan, sehingga "
+                   "sensitivitasnya terhadap skala lebih tampak pada kecepatan konvergensi dan "
+                   "regularisasi daripada pada AUC akhir.")
 
     with t4:
         c1, c2, c3, c4 = st.columns(4)
@@ -951,8 +1145,18 @@ def halaman_preprocessing():
 # ----------------------------------------------------------------------------
 # HALAMAN: PCA
 # ----------------------------------------------------------------------------
+
 def halaman_pca():
     header("Reduksi Dimensi (PCA)", "Meringkas fitur menjadi komponen utama yang menjaga sebagian besar varians")
+    with st.expander("Mengapa reduksi dimensi? (ringkasan materi)"):
+        st.markdown(
+            "- **Tujuan:** membuang gangguan (denoising), menghemat waktu dan memori, dan memudahkan visualisasi.\n"
+            "- **Curse of dimensionality:** pada dimensi sangat tinggi jarak antar titik kehilangan makna, "
+            "sampel menjadi jarang (sparse), dan model mudah *overfitting*.\n"
+            "- **Dua paradigma:** *feature selection* (memilih kolom asli: filter, wrapper, embedded) dan "
+            "*feature extraction* (membuat kolom baru dari rangkuman kolom lama, contohnya PCA).\n"
+            "- **Pada proyek ini:** seleksi fitur dilakukan di halaman Teknik Optimasi (SelectKBest), "
+            "ekstraksi fitur lewat PCA di halaman ini.")
     c1, c2, c3 = st.columns(3)
     with c1:
         kartu("Scaling wajib", "PCA sensitif terhadap skala, sehingga PCA diterapkan "
@@ -979,13 +1183,18 @@ def halaman_pca():
         tampilkan(fig_scree(res, target))
     with k2:
         tampilkan(fig_proyeksi(res))
+    r = res["rasio"]
+    st.caption(f"Dua komponen pertama menjelaskan {(r[0] + r[1]) * 100:.1f}% varians. Penurunan varians "
+               "antar komponen cukup landai tanpa patahan (elbow) tegas: informasi tersebar di banyak "
+               "arah. Titik wine bagus dan tidak bagus masih banyak bertumpuk pada PC1–PC2.")
 
-    st.subheader("Kontribusi fitur pada PC1 dan PC2 (loadings)")
+    st.subheader("Kontribusi fitur pada tiga komponen pertama (loadings)")
     st.dataframe(res["loadings"])
-    st.caption("Fitur dengan |loading| besar pada suatu komponen adalah penyumbang utama "
-               "komponen tersebut.")
+    st.caption("Fitur dengan |loading| besar adalah penyumbang utama komponen tersebut. "
+               "Bobot `jenis_red` dan `jenis_white` sama besar dengan tanda berlawanan, "
+               "tanda bahwa komponen itu ikut membedakan wine merah dari putih.")
 
-    st.subheader("Pengaruh PCA pada model")
+    st.subheader("Pengaruh PCA pada tiga model utama")
     tabel = perbandingan_pca(target)
     st.dataframe(tabel)
     naik = int((tabel["Selisih AUC"] > 0).sum())
@@ -995,6 +1204,46 @@ def halaman_pca():
             f"Data hanya memiliki {res['n_asli']} fitur dengan korelasi sedang, sehingga PCA "
             "terutama menyederhanakan dimensi dan tidak otomatis menaikkan akurasi; ada "
             "informasi yang ikut terbuang saat komponen dibuang.")
+
+    st.header("Pipeline end-to-end dan tuning")
+    st.markdown("Seluruh tahap disatukan: `preprocessor → PCA → HistGradientBoostingClassifier` "
+                "(`class_weight='balanced'`), disetel dengan `RandomizedSearchCV` (4 kombinasi acak, "
+                "validasi silang 3 lipatan stratified, metrik `roc_auc`). Karena PCA dan preprocessor "
+                "berada di dalam pipeline, setiap lipatan mempelajari ulang parameternya dari data "
+                "latih lipatan itu saja, sehingga tuning bebas kebocoran.")
+    hp = pipeline_pca_hgb()
+    bp = hp["params"]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Komponen PCA terpilih", hp["n_komp"])
+    c2.metric("ROC-AUC rata-rata CV", f"{hp['cv']:.4f}")
+    c3.metric("ROC-AUC data uji (dengan PCA)", f"{hp['banding'].loc['Dengan PCA', 'ROC-AUC']:.4f}")
+    st.caption("Parameter terbaik: " + ", ".join(f"`{k}` = {v}" for k, v in bp.items()))
+    st.subheader("Classification report data uji (dengan PCA)")
+    st.dataframe(hp["laporan"])
+
+    st.subheader("Pembanding tanpa PCA")
+    st.dataframe(hp["banding"])
+    d = hp["banding"]
+    if d.loc["Tanpa PCA", "ROC-AUC"] > d.loc["Dengan PCA", "ROC-AUC"]:
+        st.info(f"Tanpa PCA, ROC-AUC data uji {d.loc['Tanpa PCA', 'ROC-AUC']:.4f} berbanding "
+                f"{d.loc['Dengan PCA', 'ROC-AUC']:.4f} dengan PCA. Pada dataset ini PCA justru "
+                "menurunkan kinerja: kolom hanya belasan sehingga hampir tidak ada yang perlu "
+                "dikompresi, dan model berbasis pohon tahan multikolinearitas serta mampu memanfaatkan "
+                "sinyal pada komponen bervarians kecil yang terbuang oleh PCA. PCA bukan langkah wajib; "
+                "nilainya paling besar pada data berdimensi tinggi dengan fitur sangat berkorelasi, "
+                "dan tetap berguna untuk visualisasi.")
+    else:
+        st.info(f"ROC-AUC dengan PCA {d.loc['Dengan PCA', 'ROC-AUC']:.4f} dan tanpa PCA "
+                f"{d.loc['Tanpa PCA', 'ROC-AUC']:.4f}. PCA tidak merugikan pada pipeline ini, tetapi "
+                "manfaatnya kecil karena fitur hanya belasan.")
+    st.caption("RandomizedSearchCV bersifat acak terkontrol (`random_state=42`); angka dapat bergeser "
+               "tipis antar versi scikit-learn.")
+
+    st.subheader("Uji kriteria keberhasilan pipeline (assertion)")
+    st.dataframe(hp["asersi"], hide_index=True)
+    st.caption("Kelima uji memastikan pipeline aman dipakai pada data baru, termasuk kategori jenis "
+               "wine yang belum pernah dilihat saat pelatihan (diubah menjadi vektor nol oleh "
+               "`OneHotEncoder(handle_unknown='ignore')`).")
 
 
 # ----------------------------------------------------------------------------
@@ -1070,8 +1319,27 @@ def halaman_modelling():
     X_train, X_test, y_train, y_test = split_data()
     tabel, cm_dict, roc_dict, baseline = evaluasi()
 
-    t1, t2, t3, t4, t5, t6 = st.tabs(["Audit & pemilihan", "Validasi silang", "Metrik evaluasi",
+    t0, t1, t2, t3, t4, t5, t6 = st.tabs(["Tiga paradigma", "Audit & pemilihan", "Validasi silang", "Metrik evaluasi",
                                       "Confusion matrix & ROC", "Eksperimen", "Interpretasi"])
+    with t0:
+        st.markdown("Tiga cara berpikir algoritma pada modul perkuliahan: berbasis **garis pemisah** "
+                    "(parametrik linear), berbasis **kesamaan tetangga** (distance-based), dan berbasis "
+                    "**diagram alur bertingkat** (tree-based).")
+        st.dataframe(pd.DataFrame([
+            ("Bentuk keputusan", "Garis lurus / bidang datar", "Wilayah fleksibel mengikuti sebaran titik",
+             "Kotak-kotak bertingkat (if-then)"),
+            ("Transparansi", "Tinggi: terlihat dari besaran bobot", "Rendah: bersandar pada kemiripan tetangga",
+             "Sangat tinggi: bagan alur terbaca runtut"),
+            ("Pengaruh skala fitur", "Sensitif: skala timpang menyulitkan kestabilan",
+             "Sangat sensitif: variabel bernilai besar menelan variabel kecil", "Kebal: hanya melihat urutan nilai"),
+            ("Ketahanan outlier", "Rentan: titik ekstrem menarik garis pemisah", "Rentan, terutama K kecil",
+             "Tahan: nilai ekstrem tetap masuk sisi partisi yang sama"),
+            ("Beban komputasi saat prediksi", "Instan", "Berat: memindai seluruh basis data", "Cepat"),
+            ("Kelemahan utama", "Kaku pada pola melengkung", "Lambat dan buta skala", "Mudah overfitting"),
+        ], columns=["Aspek", "Logistic Regression", "K-NN", "Decision Tree"]), hide_index=True)
+        st.caption("Klaim pada tabel diuji langsung pada data wine di tab Eksperimen dan halaman "
+                   "Preprocessing (pengaruh skala, overfitting pohon, pemilihan K).")
+
     with t1:
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Rasio N/d (latih / fitur)", f"{fmt(len(X_train) / X_train.shape[1], 1)} : 1")
@@ -1145,6 +1413,8 @@ def halaman_modelling():
             tampilkan(fig_garis_ganda(tk, "K", ["AUC_uji", "Recall_uji"], "K-NN: skor menurut K", "K"))
         st.info("K kecil peka terhadap derau; K besar menghaluskan batas keputusan tetapi cenderung "
                 "memprediksi kelas mayoritas sehingga **Recall** kelas bagus turun.")
+        st.caption("K pada tabel dibandingkan memakai data uji hanya untuk ilustrasi; pada pemodelan "
+                   "sebenarnya K dipilih lewat validasi silang pada data latih agar data uji tetap murni.")
         st.subheader("Pengaruh skala fitur")
         st.dataframe(uji_skala())
 
@@ -1161,6 +1431,16 @@ def halaman_modelling():
             n_top = st.slider("Tampilkan fitur teratas", 3, len(imp), min(6, len(imp)))
             tampilkan(fig_batang_horizontal(imp.head(n_top), "Feature importance"))
             st.dataframe(imp.head(n_top).round(3).rename("Importance").to_frame())
+        v_top = a["vif"].get(bobot.index[0])
+        if v_top is not None and v_top > 10:
+            st.info(f"Bobot terbesar Logistic Regression dimiliki `{bobot.index[0]}` ({bobot.iloc[0]:+.3f}), "
+                    "padahal fitur yang paling berkorelasi dengan kualitas adalah alcohol. Penyebabnya "
+                    f"multikolinearitas: `{bobot.index[0]}` memiliki VIF {v_top:.2f} dan sangat berkaitan "
+                    "dengan gula dan alkohol, sehingga bobot ketiganya saling mengimbangi dan tidak bisa "
+                    "dibaca terpisah. Selain itu RobustScaler dan StandardScaler menghasilkan skala yang "
+                    "tidak identik. Untuk menjelaskan alasan keputusan, aturan Decision Tree lebih mudah dipercaya.")
+        st.caption(f"Pada Decision Tree (depth=5), `{imp.index[0]}` menyumbang {imp.iloc[0] * 100:.1f}% "
+                   f"total importance dan `{imp.index[1]}` {imp.iloc[1] * 100:.1f}%.")
         st.subheader("Aturan pohon kedalaman 3 (satuan asli)")
         st.caption("Pohon dilatih pada nilai asli (tanpa skala) agar ambang batas mudah dibaca.")
         st.code(aturan, language="text")
@@ -1401,6 +1681,38 @@ def halaman_kesimpulan():
               f"(AUC {opt.loc[o_terbaik, 'Selisih AUC']:+.4f}).{catatan_rec} "
               f"Perubahan AUC semua model: {ubah}. Parameter dipilih dari validasi silang, "
               "sehingga tidak menjamin naik pada data uji.")
+    st.write("")
+    st.header("Memilih algoritma sesuai tujuan")
+    lr, kn, dt = "Logistic Regression", "K-NN (K=5)", "Decision Tree (depth=5)"
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        kartu("Stabil dan seimbang",
+              f"<b>Logistic Regression</b>: AUC CV {cv.loc[lr, 'AUC rata-rata CV']:.4f} "
+              f"(simpangan baku {cv.loc[lr, 'Simpangan baku']:.4f}), F1 {tabel.loc[lr, 'F1']:.4f}, "
+              f"recall {tabel.loc[lr, 'Recall']:.4f}. Cocok bila ingin menemukan banyak wine bagus "
+              "dengan hasil yang stabil.")
+    with c2:
+        kartu("Hemat salah tuduh",
+              f"<b>K-NN</b>: accuracy {tabel.loc[kn, 'Accuracy']:.4f} dan precision "
+              f"{tabel.loc[kn, 'Precision']:.4f}, tetapi recall {tabel.loc[kn, 'Recall']:.4f}. "
+              "Wajib memakai fitur terskala dan K dipilih lewat validasi silang.")
+    with c3:
+        kartu("Mudah dijelaskan",
+              f"<b>Decision Tree</b>: recall {tabel.loc[dt, 'Recall']:.4f} dengan aturan yang bisa "
+              f"dibaca, tetapi precision {tabel.loc[dt, 'Precision']:.4f} dan overfitting bila "
+              "kedalamannya tidak dibatasi.")
+    hp = pipeline_pca_hgb()["banding"]
+    st.write("")
+    if hp.loc["Tanpa PCA", "ROC-AUC"] > hp.loc["Dengan PCA", "ROC-AUC"]:
+        kartu("Keputusan soal PCA",
+              f"Pada pipeline HistGradientBoosting, ROC-AUC tanpa PCA {hp.loc['Tanpa PCA', 'ROC-AUC']:.4f} "
+              f"lebih tinggi daripada dengan PCA {hp.loc['Dengan PCA', 'ROC-AUC']:.4f}. Karena itu "
+              "model utama dibangun <b>tanpa PCA</b>; PCA tetap berguna untuk visualisasi dan data "
+              "berdimensi tinggi.")
+    else:
+        kartu("Keputusan soal PCA",
+              f"ROC-AUC dengan PCA {hp.loc['Dengan PCA', 'ROC-AUC']:.4f} dan tanpa PCA "
+              f"{hp.loc['Tanpa PCA', 'ROC-AUC']:.4f}; manfaat PCA kecil karena fitur hanya belasan.")
     st.write("")
     st.markdown(f"Validasi silang menunjukkan model stabil: AUC CV berkisar "
                 f"{cv['AUC rata-rata CV'].min():.4f}–{cv['AUC rata-rata CV'].max():.4f}, "
